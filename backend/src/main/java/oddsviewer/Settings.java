@@ -11,10 +11,10 @@ public record Settings(
         double linesFarHours, double linesNearHours, double linesNearWindowHours, double closeWindowMin,
         boolean leagueMode, String leagueSnapshotMarkets, Map<String, LeagueCfg> leagues) {
 
-    public static final String OPEN_MARKETS = "h2h,double_chance,alternate_totals,alternate_spreads,team_totals,alternate_team_totals";
-    public static final String LINES_MARKETS = "h2h,alternate_totals,alternate_spreads,team_totals,alternate_team_totals";
+    public static final String OPEN_MARKETS = "h2h,double_chance,alternate_totals,alternate_spreads";
+    public static final String LINES_MARKETS = "h2h,alternate_totals,alternate_spreads";
     /** Промежуточные снимки гибридного режима: 1X2 уже идёт отдельным запросом по лиге — берём только линии. */
-    public static final String HYBRID_LINES = "alternate_totals,alternate_spreads,team_totals,alternate_team_totals";
+    public static final String HYBRID_LINES = "alternate_totals,alternate_spreads";
 
     public static Settings defaults(List<String> sports) {
         return new Settings(sports, 10, "h2h", OPEN_MARKETS, LINES_MARKETS, OPEN_MARKETS, 12, 3, 13, 60, false, "h2h,totals", Map.of());

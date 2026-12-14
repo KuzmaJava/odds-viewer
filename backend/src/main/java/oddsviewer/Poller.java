@@ -462,6 +462,9 @@ public final class Poller {
         if (sportLastPoll(sport) == null) return "новая лига";
         if (cfgFor(sport).hybrid()) {
             // новые матчи и закрытие снимает запрос по матчу; по лиге — только частый 1X2
+            // Прошлый ответ пришёл без единой цены Pinnacle — повторяем не каждый прогон, а раз в near() часов
+            String empty = store.getString("h2h_empty_at:" + sport);
+            if (empty != null && Duration.between(Times.parse(empty), now).compareTo(near().minus(SLACK)) < 0) return null;
             for (Store.Event ev : store.upcoming(Times.iso(now))) {
                 if (sport.equals(ev.sportKey) && h2hDue(ev, now)) return "расписание 1X2";
             }
@@ -507,6 +510,7 @@ public final class Poller {
                 errors.add(sport + ": " + e.getMessage());
                 continue;
             }
+            int savedBefore = saved;
             for (JsonNode raw : events) {
                 Instant start = Times.parse(raw.path("commence_time").asText());
                 if (!start.isAfter(now)) continue;
@@ -529,6 +533,18 @@ public final class Poller {
                     closed++;
                 }
                 saved++;
+            }
+            if (cfgFor(sport).hybrid()) {
+                boolean empty = saved == savedBefore;
+                if (empty) store.setString("h2h_empty_at:" + sport, ts);
+                else if (store.getString("h2h_empty_at:" + sport) != null) store.setSetting("h2h_empty_at:" + sport, null);
+                // Матч, по которому Pinnacle снял линию, в ответе отсутствует. Отмечаем попытку и по нему,
+                // иначе он остаётся «просроченным» и вся лига запрашивается платно каждые 15 минут.
+                if (!empty) {
+                    for (Store.Event ev : store.upcoming(ts)) {
+                        if (sport.equals(ev.sportKey) && ev.closedAt == null) store.mark(ev.id, "h2h_at", ts);
+                    }
+                }
             }
             store.setString("last_poll_at:" + sport, ts);
             polled.add(sport);

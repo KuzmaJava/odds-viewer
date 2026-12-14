@@ -61,6 +61,7 @@ class KeyRouterTest {
         epl.league.add(raw("e", PollerTest.NOW.plus(Duration.ofDays(2)), bm(H2H, null, null, null)));
         liga.league.add(raw("l", PollerTest.NOW.plus(Duration.ofDays(2)), bm(H2H, null, null, null)));
         liga.quota.put("remaining", "3"); // у Ла Лиги ключ почти пуст
+        def.quota.put("remaining", "5");  // и на общем запаса нет — занять не у кого
         KeyRouter router = new KeyRouter(def, Map.of("soccer_epl", epl, "soccer_spain_la_liga", liga));
         Store s = new Store();
         Poller p = new Poller(router, s, Settings.defaults(List.of("soccer_epl", "soccer_spain_la_liga")).withLeagueMode(true, 8));
@@ -85,5 +86,23 @@ class KeyRouterTest {
         var res = p.runCycle(false, PollerTest.NOW);
         assertEquals(1, epl.paid().size());
         assertTrue(res.get("errors").toString().contains("нет ключа API для лиги soccer_spain_la_liga"));
+    }
+
+    @Test
+    void exhaustedLeagueKeyBorrowsCommonKeyUntilReset() {
+        FakeApi epl = new FakeApi(), def = new FakeApi();
+        epl.quota.put("remaining", "9");
+        KeyRouter r = new KeyRouter(def, Map.of("soccer_epl", epl));
+        r.odds("soccer_epl", "h2h", "pinnacle");
+        assertEquals(0, epl.paid().size());
+        assertEquals(1, def.paid().size());
+        assertSame(def.quota(), r.quotaFor("soccer_epl"));
+        assertEquals("9", r.quotasByKey().get("soccer_epl").get("remaining"));     // на сайте — остаток своего ключа
+
+        def.quota.put("remaining", "5");                                           // общий тоже кончился
+        assertSame(epl.quota(), r.quotaFor("soccer_epl"));
+        epl.quota.put("remaining", "500");                                         // сброс 1-го числа
+        r.odds("soccer_epl", "h2h", "pinnacle");
+        assertEquals(1, epl.paid().size());
     }
 }

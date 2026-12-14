@@ -8,15 +8,37 @@ import java.util.function.BiFunction;
 
 /**
  * Отдельный ключ API на лигу: запросы по лиге идут её ключом, остальные — ключом по умолчанию.
+ * Когда у ключа лиги осталось меньше minQuota запросов, платные запросы лиги идут общим ключом (если на нём есть запас);
+ * после сброса квоты лига сама возвращается на свой ключ.
  * Ключи задаются секретом ODDS_API_KEYS — по строке на лигу: "soccer_epl=KEY" (можно и через запятую).
  */
 public final class KeyRouter implements OddsApi {
     private final OddsApi fallback;                  // ODDS_API_KEY, может быть null
     private final Map<String, OddsApi> bySport;      // лига -> клиент с её ключом
 
-    public KeyRouter(OddsApi fallback, Map<String, OddsApi> bySport) {
+    private final double minQuota;
+
+    public KeyRouter(OddsApi fallback, Map<String, OddsApi> bySport) { this(fallback, bySport, 10); }
+
+    public KeyRouter(OddsApi fallback, Map<String, OddsApi> bySport, double minQuota) {
         this.fallback = fallback;
         this.bySport = bySport;
+        this.minQuota = minQuota;
+    }
+
+    private boolean low(OddsApi c) {
+        String r = c.quota().get("remaining");
+        try {
+            return r != null && Double.parseDouble(r) < minQuota;
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
+    /** Клиент для платных запросов: свой ключ лиги, а когда он исчерпан — общий. */
+    private OddsApi paid(String sport) {
+        OddsApi own = bySport.getOrDefault(sport, fallback);
+        return own != null && own != fallback && fallback != null && low(own) && !low(fallback) ? fallback : own;
     }
 
     /** Для сообщений об ошибке — ключ не печатаем целиком. */
@@ -67,7 +89,8 @@ public final class KeyRouter implements OddsApi {
         Map<String, OddsApi> byKey = new LinkedHashMap<>(); // одна лига = один ключ, но ключ может быть общим
         keys.forEach((sport, key) -> bySport.put(sport, key.equals(def) && fallback != null ? fallback
                 : byKey.computeIfAbsent(key, k -> factory.apply(k, regions))));
-        return new KeyRouter(fallback, bySport);
+        String min = env.get("MIN_QUOTA_REMAINING");
+        return new KeyRouter(fallback, bySport, min == null || min.isBlank() ? 10 : Double.parseDouble(min.trim()));
     }
 
     /** Есть ли у лиги свой ключ в ODDS_API_KEYS (иначе запросы идут общим ODDS_API_KEY). */
@@ -87,7 +110,10 @@ public final class KeyRouter implements OddsApi {
     }
 
     private OddsApi forSport(String sport) {
-        OddsApi c = bySport.getOrDefault(sport, fallback);
+        return require(sport, bySport.getOrDefault(sport, fallback));
+    }
+
+    private static OddsApi require(String sport, OddsApi c) {
         if (c == null) throw new ApiException(0, "нет ключа API для лиги " + sport + " (ODDS_API_KEYS)");
         return c;
     }
@@ -100,7 +126,7 @@ public final class KeyRouter implements OddsApi {
     @Override public Map<String, String> quota() { return any().quota(); }
 
     @Override public Map<String, String> quotaFor(String sport) {
-        OddsApi c = bySport.getOrDefault(sport, fallback);
+        OddsApi c = paid(sport);
         return c == null ? Map.of() : c.quota();
     }
 
@@ -116,10 +142,10 @@ public final class KeyRouter implements OddsApi {
     @Override public JsonNode events(String sport) { return forSport(sport).events(sport); }
 
     @Override public JsonNode odds(String sport, String markets, String bookmakers) {
-        return forSport(sport).odds(sport, markets, bookmakers);
+        return require(sport, paid(sport)).odds(sport, markets, bookmakers);
     }
 
     @Override public JsonNode eventOdds(String sport, String eventId, String markets, String bookmakers) {
-        return forSport(sport).eventOdds(sport, eventId, markets, bookmakers);
+        return require(sport, paid(sport)).eventOdds(sport, eventId, markets, bookmakers);
     }
 }

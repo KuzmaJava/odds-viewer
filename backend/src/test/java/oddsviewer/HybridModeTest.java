@@ -139,4 +139,35 @@ class HybridModeTest {
         p.runCycle(false, NOW.plus(Duration.ofHours(1)), java.util.Set.of("soccer_epl"));
         assertEquals(List.of("event:m:" + Settings.HYBRID_LINES), api.paid());    // только линии, без 1X2 по лиге
     }
+
+    @Test
+    void matchMissingFromLeagueResponseDoesNotCauseRequestEveryRun() {
+        FakeApi api = new FakeApi();
+        Store s = new Store();
+        Poller p = poller(api, s);
+        Instant kickoff = NOW.plus(Duration.ofDays(5));
+        known(s, kickoff, NOW);
+        PollerTest.eventRow(s, "gone", kickoff, NOW);                              // Pinnacle снял линию: в ответе его нет
+        s.mark("gone", "lines_at", Times.iso(NOW));
+        s.mark("gone", "h2h_at", Times.iso(NOW));
+        api.league.add(raw("m", kickoff, bm(H2H, null, null, null)));
+        for (int min = 12 * 60; min < 24 * 60; min += 15) p.runCycle(false, NOW.plus(Duration.ofMinutes(min)));
+        assertEquals(List.of("odds:soccer_epl:h2h"), api.paid());                  // один запрос за 12 ч, а не 48
+    }
+
+    @Test
+    void emptyLeagueResponseIsRetriedEvery3Hours() {
+        FakeApi api = new FakeApi();
+        Store s = new Store();
+        Poller p = poller(api, s);
+        Instant kickoff = NOW.plus(Duration.ofDays(5));
+        known(s, kickoff, NOW);
+        for (int min = 12 * 60; min < 18 * 60; min += 15) p.runCycle(false, NOW.plus(Duration.ofMinutes(min)));
+        assertEquals(2, api.paid().size());
+        api.league.add(raw("m", kickoff, bm(H2H, null, null, null)));              // линия вернулась
+        p.runCycle(false, NOW.plus(Duration.ofHours(18)));
+        assertEquals(Times.iso(NOW.plus(Duration.ofHours(18))), s.event("m").h2hAt);
+        p.runCycle(false, NOW.plus(Duration.ofHours(22)));
+        assertEquals(3, api.paid().size());
+    }
 }
